@@ -659,7 +659,9 @@
       const player = players[currentPlayerIndex];
       if (isOnline) {
         if (player.id !== onlinePlayerIndex) return;
-        broadcastPeer({ type: "action", action: "roll", playerId: onlinePlayerId });
+        const action = { type: "action", action: "roll", playerId: onlinePlayerId };
+        if (isHost) handleOnlineAction(action);
+        else broadcastPeer(action);
         return;
       }
       if (player.jailTurns > 0) {
@@ -1095,6 +1097,10 @@
       players = state.players;
       owners = state.owners;
       currentPlayerIndex = state.currentPlayerIndex;
+      if (state.extra?.dice) {
+        document.getElementById("dice1").textContent = diceFaces[state.extra.dice[0]];
+        document.getElementById("dice2").textContent = diceFaces[state.extra.dice[1]];
+      }
       renderBoard();
       renderPlayersPanel();
       updateTurnLabel();
@@ -1106,6 +1112,8 @@
         if (!isHost || message.playerId !== lobbyPlayerIds[currentPlayerIndex]) return;
         const d1 = Math.floor(Math.random() * 6) + 1;
         const d2 = Math.floor(Math.random() * 6) + 1;
+        document.getElementById("dice1").textContent = diceFaces[d1];
+        document.getElementById("dice2").textContent = diceFaces[d2];
         moveCurrentPlayer(d1 + d2);
         syncGameState({ dice: [d1, d2] });
       } else if (message.action === "buy") {
