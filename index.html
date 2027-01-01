@@ -127,6 +127,16 @@
       transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
     }
 
+    .token-walking {
+      animation: tokenHop 0.16s ease-out;
+    }
+
+    @keyframes tokenHop {
+      0% { transform: translateY(3px) scale(0.7); }
+      65% { transform: translateY(-3px) scale(1.15); }
+      100% { transform: translateY(0) scale(1); }
+    }
+
     /* Dice Roll Animation */
     .dice-box {
       width: 48px;
@@ -295,8 +305,9 @@
 
             <!-- Dice & Roll Button -->
             <div class="flex flex-col items-center gap-2 sm:gap-3 bg-slate-950/60 backdrop-blur-sm border border-amber-500/30 rounded-2xl px-4 py-2 sm:px-8 sm:py-4 shadow-xl">
-              <div class="text-[10px] sm:text-xs text-amber-200 font-medium">
+              <div class="flex items-center gap-2 text-[10px] sm:text-xs text-amber-200 font-medium">
                 เทิร์นของ: <span id="current-turn-name" class="font-bold text-white">ผู้เล่น 1</span>
+                <button id="sound-toggle" onclick="toggleSound()" class="rounded-md border border-amber-500/30 bg-slate-800 px-1.5 py-0.5" aria-label="ปิดเสียง">🔊</button>
               </div>
               <div class="flex items-center gap-3 sm:gap-4">
                 <div id="dice1" class="dice-box">⚄</div>
@@ -512,8 +523,41 @@
     let onlinePlayerIndex = -1;
     let lobbyPlayerIds = [];
     let lobbyNames = [];
+    let soundEnabled = true;
+    let audioContext = null;
 
     const diceFaces = ["", "⚀", "⚁", "⚂", "⚃", "⚄", "⚅"];
+
+    function toggleSound() {
+      soundEnabled = !soundEnabled;
+      const button = document.getElementById("sound-toggle");
+      button.textContent = soundEnabled ? "🔊" : "🔇";
+      button.setAttribute("aria-label", soundEnabled ? "ปิดเสียง" : "เปิดเสียง");
+    }
+
+    function playSound(type) {
+      if (!soundEnabled) return;
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return;
+      audioContext ||= new AudioContextClass();
+      if (audioContext.state === "suspended") audioContext.resume();
+
+      const frequencies = type === "dice" ? [280, 410, 340] : type === "coin" ? [740, 980] : [190, 250];
+      frequencies.forEach((frequency, index) => {
+        const oscillator = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        const start = audioContext.currentTime + index * 0.045;
+        oscillator.type = type === "step" ? "triangle" : "sine";
+        oscillator.frequency.setValueAtTime(frequency, start);
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(type === "step" ? 0.035 : 0.07, start + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.09);
+        oscillator.connect(gain);
+        gain.connect(audioContext.destination);
+        oscillator.start(start);
+        oscillator.stop(start + 0.1);
+      });
+    }
 
     function initGame(names) {
       const defaultNames = ["ผู้เล่น 1", "ผู้เล่น 2", "ผู้เล่น 3", "ผู้เล่น 4"];
@@ -601,7 +645,7 @@
         const container = document.getElementById(`tokens-${p.pos}`);
         if (container) {
           const dot = document.createElement("div");
-          dot.className = "token-dot";
+          dot.className = "token-dot token-walking";
           dot.style.backgroundColor = p.color;
           dot.title = p.name;
           container.appendChild(dot);
@@ -662,6 +706,8 @@
           addLog("ยังไม่ถึงเทิร์นของคุณ รอผู้เล่นปัจจุบันทอยก่อน");
           return;
         }
+        isRolling = true;
+        document.getElementById("roll-btn").disabled = true;
         const action = { type: "action", action: "roll", playerId: onlinePlayerId };
         if (isHost) handleOnlineAction(action);
         else broadcastPeer(action);
@@ -684,6 +730,13 @@
         ]);
         return;
       }
+
+      const d1 = Math.floor(Math.random() * 6) + 1;
+      const d2 = Math.floor(Math.random() * 6) + 1;
+      animateDice(d1, d2, () => moveCurrentPlayer(d1 + d2));
+    }
+
+    function animateDice(d1, d2, onComplete) {
       isRolling = true;
       const rollBtn = document.getElementById("roll-btn");
       const d1El = document.getElementById("dice1");
@@ -697,33 +750,38 @@
       const interval = setInterval(() => {
         d1El.textContent = diceFaces[Math.floor(Math.random() * 6) + 1];
         d2El.textContent = diceFaces[Math.floor(Math.random() * 6) + 1];
+        if (counter % 3 === 0) playSound("dice");
         counter++;
         if (counter >= 10) {
           clearInterval(interval);
           d1El.classList.remove("dice-rolling");
           d2El.classList.remove("dice-rolling");
-
-          const d1 = Math.floor(Math.random() * 6) + 1;
-          const d2 = Math.floor(Math.random() * 6) + 1;
           d1El.textContent = diceFaces[d1];
           d2El.textContent = diceFaces[d2];
-
-          const total = d1 + d2;
-          moveCurrentPlayer(total);
+          onComplete();
         }
       }, 60);
     }
 
-    function moveCurrentPlayer(steps) {
+    async function moveCurrentPlayer(steps) {
       const player = players[currentPlayerIndex];
       const oldPos = player.pos;
-      const newPos = (oldPos + steps) % 32;
+      for (let step = 0; step < steps; step++) {
+        const previousPos = player.pos;
+        player.pos = (player.pos + 1) % tilesData.length;
+        if (player.pos < previousPos) {
+          player.money += 2000;
+          playSound("coin");
+        }
+        renderTokens();
+        renderPlayersPanel();
+        if (isOnline && isHost) syncGameState({ moving: true });
+        playSound("step");
+        await new Promise(resolve => setTimeout(resolve, 140));
+      }
 
-      player.pos = newPos;
-      renderTokens();
-
+      const newPos = player.pos;
       if (newPos < oldPos) {
-        player.money += 2000;
         addLog(`<span style="color:${player.color}">${player.name}</span> ทอยได้ ${steps} เดินผ่านจุดเริ่มต้น รับ 2,000฿!`);
       } else {
         addLog(`<span style="color:${player.color}">${player.name}</span> ทอยได้ ${steps} เดินไปที่ <b>${tilesData[newPos].fullName}</b>`);
@@ -739,6 +797,18 @@
       if (tile.price > 0) {
         const ownerIdx = owners[tile.id];
         if (ownerIdx === undefined) {
+          if (isOnline && isHost && player.id !== onlinePlayerIndex) {
+            const playerId = lobbyPlayerIds[player.id];
+            addLog(`รอ ${player.name} ตัดสินใจซื้อ ${tile.name}`);
+            broadcastPeer({
+              type: "action",
+              action: "purchase_prompt",
+              playerId,
+              tileId: tile.id,
+              canBuy: player.money >= tile.price
+            });
+            return;
+          }
           if (player.money >= tile.price) {
             showEventModal(
               tile.emoji,
@@ -982,7 +1052,33 @@
         document.getElementById("game-log").innerHTML = "<div>เข้าห้องออนไลน์เรียบร้อย! รอ/ทอยลูกเต๋าได้ตามเทิร์นของคุณ</div>";
       } else if (message.type === "action") {
         if (message.action === "state_sync") applyGameState(message.state);
+        else if (message.action === "roll_result") {
+          if (!isHost) animateDice(message.d1, message.d2, () => {});
+        } else if (message.action === "purchase_prompt") {
+          showRemotePurchasePrompt(message);
+        }
         else handleOnlineAction(message);
+      }
+    }
+
+    function showRemotePurchasePrompt(message) {
+      if (isHost || message.playerId !== onlinePlayerId) return;
+      const tile = tilesData[message.tileId];
+      if (!tile) return;
+      const sendDecision = action => {
+        broadcastPeer({ type: "action", action, playerId: onlinePlayerId, tileId: tile.id });
+      };
+
+      if (message.canBuy) {
+        showEventModal(tile.emoji, `ต้องการซื้อ ${tile.name} หรือไม่?`,
+          `ราคาซื้อที่ดิน <b>${tile.price.toLocaleString()} บาท</b><br>แลนด์มาร์ค: ${tile.landmark}`, [
+            { label: `ซื้อ (${tile.price.toLocaleString()}฿)`, cls: "btn-gold px-4 py-2 rounded-xl font-bold text-sm", onClick: () => sendDecision("buy") },
+            { label: "ผ่าน", cls: "bg-slate-700 hover:bg-slate-600 px-4 py-2 rounded-xl text-sm font-medium", onClick: () => sendDecision("end") }
+          ]);
+      } else {
+        showEventModal(tile.emoji, tile.name, `เงินสดไม่พอซื้อที่ดินนี้ (ต้องการ ${tile.price.toLocaleString()} บาท)`, [
+          { label: "ตกลง", cls: "bg-slate-700 px-5 py-2 rounded-xl text-sm", onClick: () => sendDecision("end") }
+        ]);
       }
     }
 
@@ -1101,6 +1197,10 @@
       players = state.players;
       owners = state.owners;
       currentPlayerIndex = state.currentPlayerIndex;
+      if (currentPlayerIndex !== onlinePlayerIndex) {
+        isRolling = false;
+        document.getElementById("roll-btn").disabled = false;
+      }
       if (state.extra?.dice) {
         document.getElementById("dice1").textContent = diceFaces[state.extra.dice[0]];
         document.getElementById("dice2").textContent = diceFaces[state.extra.dice[1]];
@@ -1116,17 +1216,17 @@
         if (!isHost || message.playerId !== lobbyPlayerIds[currentPlayerIndex]) return;
         const d1 = Math.floor(Math.random() * 6) + 1;
         const d2 = Math.floor(Math.random() * 6) + 1;
-        document.getElementById("dice1").textContent = diceFaces[d1];
-        document.getElementById("dice2").textContent = diceFaces[d2];
-        moveCurrentPlayer(d1 + d2);
-        syncGameState({ dice: [d1, d2] });
+        broadcastPeer({ type: "action", action: "roll_result", d1, d2 });
+        animateDice(d1, d2, () => moveCurrentPlayer(d1 + d2));
       } else if (message.action === "buy") {
+        const player = players[currentPlayerIndex];
         const tile = tilesData[message.tileId];
-        buyTile(players[currentPlayerIndex], tile);
-        syncGameState();
+        if (message.playerId !== lobbyPlayerIds[currentPlayerIndex] ||
+            !tile || tile.price <= 0 || owners[tile.id] !== undefined || player.money < tile.price) return;
+        buyTile(player, tile);
       } else if (message.action === "end") {
+        if (message.playerId !== lobbyPlayerIds[currentPlayerIndex]) return;
         endTurn();
-        syncGameState();
       }
     }
 
