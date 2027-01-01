@@ -307,7 +307,8 @@
             <div class="flex flex-col items-center gap-2 sm:gap-3 bg-slate-950/60 backdrop-blur-sm border border-amber-500/30 rounded-2xl px-4 py-2 sm:px-8 sm:py-4 shadow-xl">
               <div class="flex items-center gap-2 text-[10px] sm:text-xs text-amber-200 font-medium">
                 เทิร์นของ: <span id="current-turn-name" class="font-bold text-white">ผู้เล่น 1</span>
-                <button id="sound-toggle" onclick="toggleSound()" class="rounded-md border border-amber-500/30 bg-slate-800 px-1.5 py-0.5" aria-label="ปิดเสียง">🔊</button>
+                <button id="sound-toggle" onclick="toggleSound()" class="rounded-md border border-amber-500/30 bg-slate-800 px-1.5 py-0.5" aria-label="ปิดเสียงเอฟเฟกต์">🔊</button>
+                <button id="music-toggle" onclick="toggleMusic()" class="rounded-md border border-amber-500/30 bg-slate-800 px-1.5 py-0.5" aria-label="ปิดเพลง">🎵</button>
               </div>
               <div class="flex items-center gap-3 sm:gap-4">
                 <div id="dice1" class="dice-box">⚄</div>
@@ -526,6 +527,11 @@
     let pendingRemoteDecision = null;
     let pendingPurchasePrompt = null;
     let soundEnabled = true;
+    let musicEnabled = true;
+    let musicTimer = null;
+    let musicNoteIndex = 0;
+    let turnInProgress = false;
+    let announcedTurn = -1;
     let audioContext = null;
 
     const diceFaces = ["", "⚀", "⚁", "⚂", "⚃", "⚄", "⚅"];
@@ -534,28 +540,74 @@
       soundEnabled = !soundEnabled;
       const button = document.getElementById("sound-toggle");
       button.textContent = soundEnabled ? "🔊" : "🔇";
-      button.setAttribute("aria-label", soundEnabled ? "ปิดเสียง" : "เปิดเสียง");
+      button.setAttribute("aria-label", soundEnabled ? "ปิดเสียงเอฟเฟกต์" : "เปิดเสียงเอฟเฟกต์");
+    }
+
+    function toggleMusic() {
+      musicEnabled = !musicEnabled;
+      const button = document.getElementById("music-toggle");
+      button.textContent = musicEnabled ? "🎵" : "🎵̸";
+      button.setAttribute("aria-label", musicEnabled ? "ปิดเพลง" : "เปิดเพลง");
+      if (musicEnabled) startMusic();
+      else stopMusic();
+    }
+
+    function getAudioContext() {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return null;
+      audioContext ||= new AudioContextClass();
+      if (audioContext.state === "suspended") audioContext.resume();
+      return audioContext;
+    }
+
+    function playMusicNote() {
+      if (!musicEnabled) return;
+      const context = getAudioContext();
+      if (!context) return;
+      const notes = [261.63, 329.63, 392, 329.63, 293.66, 349.23, 440, 349.23];
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      const start = context.currentTime;
+      oscillator.type = "sine";
+      oscillator.frequency.value = notes[musicNoteIndex % notes.length];
+      musicNoteIndex++;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.012, start + 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.42);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start(start);
+      oscillator.stop(start + 0.45);
+    }
+
+    function startMusic() {
+      if (!musicEnabled || musicTimer) return;
+      playMusicNote();
+      musicTimer = setInterval(playMusicNote, 480);
+    }
+
+    function stopMusic() {
+      if (musicTimer) clearInterval(musicTimer);
+      musicTimer = null;
     }
 
     function playSound(type) {
       if (!soundEnabled) return;
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      if (!AudioContextClass) return;
-      audioContext ||= new AudioContextClass();
-      if (audioContext.state === "suspended") audioContext.resume();
+      const context = getAudioContext();
+      if (!context) return;
 
       const frequencies = type === "dice" ? [280, 410, 340] : type === "coin" ? [740, 980] : [190, 250];
       frequencies.forEach((frequency, index) => {
-        const oscillator = audioContext.createOscillator();
-        const gain = audioContext.createGain();
-        const start = audioContext.currentTime + index * 0.045;
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        const start = context.currentTime + index * 0.045;
         oscillator.type = type === "step" ? "triangle" : "sine";
         oscillator.frequency.setValueAtTime(frequency, start);
         gain.gain.setValueAtTime(0.0001, start);
         gain.gain.exponentialRampToValueAtTime(type === "step" ? 0.035 : 0.07, start + 0.012);
         gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.09);
         oscillator.connect(gain);
-        gain.connect(audioContext.destination);
+        gain.connect(context.destination);
         oscillator.start(start);
         oscillator.stop(start + 0.1);
       });
@@ -581,6 +633,8 @@
       currentPlayerIndex = 0;
       owners = {};
       isRolling = false;
+      turnInProgress = false;
+      announcedTurn = -1;
 
       renderBoard();
       renderPlayersPanel();
@@ -691,6 +745,16 @@
       const p = players[currentPlayerIndex];
       el.textContent = p.name;
       el.style.color = p.color;
+      if (announcedTurn !== currentPlayerIndex) {
+        announcedTurn = currentPlayerIndex;
+        if (soundEnabled && "speechSynthesis" in window && "SpeechSynthesisUtterance" in window) {
+          const announcement = new SpeechSynthesisUtterance(`ถึงตาของ ${p.name}`);
+          announcement.lang = "th-TH";
+          announcement.rate = 0.95;
+          window.speechSynthesis.cancel();
+          window.speechSynthesis.speak(announcement);
+        }
+      }
     }
 
     function addLog(text) {
@@ -702,7 +766,10 @@
 
     // ทอยลูกเต๋าพร้อม Animation
     function rollDice() {
-      if (isRolling) return;
+      if (isRolling || turnInProgress) {
+        addLog("กำลังรอให้เทิร์นปัจจุบันจบก่อน");
+        return;
+      }
       const player = players[currentPlayerIndex];
       if (isOnline) {
         if (player.id !== onlinePlayerIndex) {
@@ -710,6 +777,8 @@
           return;
         }
         isRolling = true;
+        turnInProgress = true;
+        startMusic();
         document.getElementById("roll-btn").disabled = true;
         const action = { type: "action", action: "roll", playerId: onlinePlayerId, playerIndex: onlinePlayerIndex };
         if (isHost) handleOnlineAction(action);
@@ -736,11 +805,13 @@
 
       const d1 = Math.floor(Math.random() * 6) + 1;
       const d2 = Math.floor(Math.random() * 6) + 1;
+      startMusic();
       animateDice(d1, d2, () => moveCurrentPlayer(d1 + d2));
     }
 
     function animateDice(d1, d2, onComplete) {
       isRolling = true;
+      turnInProgress = true;
       const rollBtn = document.getElementById("roll-btn");
       const d1El = document.getElementById("dice1");
       const d2El = document.getElementById("dice2");
@@ -916,6 +987,7 @@
 
     function endTurn() {
       closeModal("event-modal");
+      turnInProgress = false;
       const current = players[currentPlayerIndex];
       if (current.money < 0 && !current.bankrupt) {
         current.bankrupt = true;
@@ -1201,7 +1273,7 @@
         type: "action",
         action: "state_sync",
         playerId: onlinePlayerId,
-        state: { players, owners, currentPlayerIndex, extra }
+        state: { players, owners, currentPlayerIndex, turnInProgress, extra }
       });
     }
 
@@ -1209,6 +1281,7 @@
       players = state.players;
       owners = state.owners;
       currentPlayerIndex = state.currentPlayerIndex;
+      turnInProgress = state.turnInProgress ?? false;
       if (pendingPurchasePrompt &&
           (owners[pendingPurchasePrompt.tileId] !== undefined ||
            currentPlayerIndex !== pendingPurchasePrompt.playerIndex)) {
