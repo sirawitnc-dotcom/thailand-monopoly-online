@@ -523,6 +523,8 @@
     let onlinePlayerIndex = -1;
     let lobbyPlayerIds = [];
     let lobbyNames = [];
+    let pendingRemoteDecision = null;
+    let pendingPurchasePrompt = null;
     let soundEnabled = true;
     let audioContext = null;
 
@@ -799,6 +801,11 @@
         const ownerIdx = owners[tile.id];
         if (ownerIdx === undefined) {
           if (isOnline && isHost && player.onlineId !== onlinePlayerId) {
+            pendingRemoteDecision = {
+              playerId: player.onlineId,
+              playerIndex: player.id,
+              tileId: tile.id
+            };
             addLog(`รอ ${player.name} ตัดสินใจซื้อ ${tile.name}`);
             broadcastPeer({
               type: "action",
@@ -1067,6 +1074,7 @@
       const tile = tilesData[message.tileId];
       if (!tile) return;
       const sendDecision = action => {
+        pendingPurchasePrompt = { playerIndex: message.playerIndex, tileId: tile.id };
         closeModal("event-modal");
         broadcastPeer({ type: "action", action, playerId: onlinePlayerId, playerIndex: onlinePlayerIndex, tileId: tile.id });
       };
@@ -1201,6 +1209,12 @@
       players = state.players;
       owners = state.owners;
       currentPlayerIndex = state.currentPlayerIndex;
+      if (pendingPurchasePrompt &&
+          (owners[pendingPurchasePrompt.tileId] !== undefined ||
+           currentPlayerIndex !== pendingPurchasePrompt.playerIndex)) {
+        pendingPurchasePrompt = null;
+        closeModal("event-modal");
+      }
       if (currentPlayerIndex !== onlinePlayerIndex) {
         isRolling = false;
         document.getElementById("roll-btn").disabled = false;
@@ -1225,11 +1239,21 @@
       } else if (message.action === "buy") {
         const player = players[currentPlayerIndex];
         const tile = tilesData[message.tileId];
-        if (message.playerIndex !== currentPlayerIndex ||
+        if (!pendingRemoteDecision ||
+            message.playerId !== pendingRemoteDecision.playerId ||
+            message.tileId !== pendingRemoteDecision.tileId ||
+            message.playerIndex !== pendingRemoteDecision.playerIndex ||
+            message.playerIndex !== currentPlayerIndex ||
             !tile || tile.price <= 0 || owners[tile.id] !== undefined || player.money < tile.price) return;
+        pendingRemoteDecision = null;
         buyTile(player, tile);
       } else if (message.action === "end") {
-        if (message.playerIndex !== currentPlayerIndex) return;
+        if (!pendingRemoteDecision ||
+            message.playerId !== pendingRemoteDecision.playerId ||
+            message.tileId !== pendingRemoteDecision.tileId ||
+            message.playerIndex !== pendingRemoteDecision.playerIndex ||
+            message.playerIndex !== currentPlayerIndex) return;
+        pendingRemoteDecision = null;
         endTurn();
       }
     }
