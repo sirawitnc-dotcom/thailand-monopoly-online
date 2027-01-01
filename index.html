@@ -658,7 +658,10 @@
       if (isRolling) return;
       const player = players[currentPlayerIndex];
       if (isOnline) {
-        if (player.id !== onlinePlayerIndex) return;
+        if (player.id !== onlinePlayerIndex) {
+          addLog("ยังไม่ถึงเทิร์นของคุณ รอผู้เล่นปัจจุบันทอยก่อน");
+          return;
+        }
         const action = { type: "action", action: "roll", playerId: onlinePlayerId };
         if (isHost) handleOnlineAction(action);
         else broadcastPeer(action);
@@ -972,6 +975,7 @@
       } else if (message.type === "game_started") {
         isOnline = true;
         isHost = false;
+        lobbyPlayerIds = message.playerIds;
         closeModal("setup-modal");
         initGame(message.names);
         onlinePlayerIndex = lobbyPlayerIds.findIndex(id => id === onlinePlayerId);
@@ -1075,7 +1079,7 @@
 
     function startOnlineGame() {
       if (!isHost) return;
-      broadcastPeer({ type: "game_started", names: lobbyNames, hostId: onlinePlayerId });
+      broadcastPeer({ type: "game_started", names: lobbyNames, playerIds: lobbyPlayerIds, hostId: onlinePlayerId });
       isOnline = true;
       closeModal("setup-modal");
       initGame(lobbyNames);
