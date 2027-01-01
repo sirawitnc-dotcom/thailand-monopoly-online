@@ -635,6 +635,8 @@
       isRolling = false;
       turnInProgress = false;
       announcedTurn = -1;
+      pendingRemoteDecision = null;
+      pendingPurchasePrompt = null;
 
       renderBoard();
       renderPlayersPanel();
@@ -1186,6 +1188,7 @@
       peer = new Peer(`tm-${code}`);
       peer.on("open", () => enterLobby({ code, hostId: onlinePlayerId, players: [{ id: onlinePlayerId, name: lobbyNames[0] }] }));
       peer.on("connection", connection => {
+        connection.playerId = connection.metadata?.playerId || null;
         peerConnections.push(connection);
         connection.on("data", data => {
           if (data.type === "join") connection.playerId = data.playerId;
@@ -1209,7 +1212,13 @@
       localStorage.setItem("thailand-monopoly-player-id", onlinePlayerId);
       peer = new Peer();
       peer.on("open", () => {
-        guestConnection = peer.connect(`tm-${code}`, { reliable: true });
+        guestConnection = peer.connect(`tm-${code}`, {
+          reliable: true,
+          metadata: {
+            playerId: onlinePlayerId,
+            name: document.getElementById("online-name").value.trim() || "ผู้เล่น"
+          }
+        });
         guestConnection.on("open", () => {
           lobbyPlayerIds = [onlinePlayerId];
           lobbyNames = [document.getElementById("online-name").value.trim() || "ผู้เล่น"];
@@ -1254,9 +1263,15 @@
 
     function startOnlineGame() {
       if (!isHost) return;
+      const assignedIndices = new Set([0]);
       peerConnections.forEach(connection => {
-        const playerIndex = lobbyPlayerIds.indexOf(connection.playerId);
+        let playerIndex = lobbyPlayerIds.indexOf(connection.playerId || connection.metadata?.playerId);
+        if (playerIndex <= 0 || assignedIndices.has(playerIndex)) {
+          playerIndex = lobbyPlayerIds.findIndex((_, index) => index > 0 && !assignedIndices.has(index));
+        }
         if (connection.open && playerIndex > 0) {
+          assignedIndices.add(playerIndex);
+          connection.playerId = lobbyPlayerIds[playerIndex];
           connection.send({ type: "game_started", names: lobbyNames, playerIds: lobbyPlayerIds, playerIndex, hostId: onlinePlayerId });
         }
       });
