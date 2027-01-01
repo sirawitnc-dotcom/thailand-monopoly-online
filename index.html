@@ -572,6 +572,7 @@
         money: 15000,
         pos: 0,
         emoji: emojis[id],
+        onlineId: isOnline ? lobbyPlayerIds[id] : null,
         jailTurns: 0,
         bankrupt: false
       }));
@@ -708,7 +709,7 @@
         }
         isRolling = true;
         document.getElementById("roll-btn").disabled = true;
-        const action = { type: "action", action: "roll", playerId: onlinePlayerId };
+        const action = { type: "action", action: "roll", playerId: onlinePlayerId, playerIndex: onlinePlayerIndex };
         if (isHost) handleOnlineAction(action);
         else broadcastPeer(action);
         return;
@@ -797,13 +798,13 @@
       if (tile.price > 0) {
         const ownerIdx = owners[tile.id];
         if (ownerIdx === undefined) {
-          if (isOnline && isHost && player.id !== onlinePlayerIndex) {
-            const playerId = lobbyPlayerIds[player.id];
+          if (isOnline && isHost && player.onlineId !== onlinePlayerId) {
             addLog(`รอ ${player.name} ตัดสินใจซื้อ ${tile.name}`);
             broadcastPeer({
               type: "action",
               action: "purchase_prompt",
-              playerId,
+              playerId: player.onlineId,
+              playerIndex: player.id,
               tileId: tile.id,
               canBuy: player.money >= tile.price
             });
@@ -1048,7 +1049,7 @@
         lobbyPlayerIds = message.playerIds;
         closeModal("setup-modal");
         initGame(message.names);
-        onlinePlayerIndex = lobbyPlayerIds.findIndex(id => id === onlinePlayerId);
+        onlinePlayerIndex = message.playerIndex;
         document.getElementById("game-log").innerHTML = "<div>เข้าห้องออนไลน์เรียบร้อย! รอ/ทอยลูกเต๋าได้ตามเทิร์นของคุณ</div>";
       } else if (message.type === "action") {
         if (message.action === "state_sync") applyGameState(message.state);
@@ -1062,11 +1063,11 @@
     }
 
     function showRemotePurchasePrompt(message) {
-      if (isHost || message.playerId !== onlinePlayerId) return;
+      if (isHost || message.playerIndex !== onlinePlayerIndex) return;
       const tile = tilesData[message.tileId];
       if (!tile) return;
       const sendDecision = action => {
-        broadcastPeer({ type: "action", action, playerId: onlinePlayerId, tileId: tile.id });
+        broadcastPeer({ type: "action", action, playerId: onlinePlayerId, playerIndex: onlinePlayerIndex, tileId: tile.id });
       };
 
       if (message.canBuy) {
@@ -1106,11 +1107,8 @@
       peer.on("connection", connection => {
         peerConnections.push(connection);
         connection.on("data", data => {
-          if (data.type === "join") {
-            receivePeerMessage(data);
-          } else {
-            receivePeerMessage(data);
-          }
+          if (data.type === "join") connection.playerId = data.playerId;
+          receivePeerMessage(data);
         });
       });
     }
@@ -1175,11 +1173,16 @@
 
     function startOnlineGame() {
       if (!isHost) return;
-      broadcastPeer({ type: "game_started", names: lobbyNames, playerIds: lobbyPlayerIds, hostId: onlinePlayerId });
+      peerConnections.forEach(connection => {
+        const playerIndex = lobbyPlayerIds.indexOf(connection.playerId);
+        if (connection.open && playerIndex > 0) {
+          connection.send({ type: "game_started", names: lobbyNames, playerIds: lobbyPlayerIds, playerIndex, hostId: onlinePlayerId });
+        }
+      });
       isOnline = true;
       closeModal("setup-modal");
       initGame(lobbyNames);
-      onlinePlayerIndex = lobbyPlayerIds.findIndex(id => id === onlinePlayerId);
+      onlinePlayerIndex = 0;
       document.getElementById("game-log").innerHTML = "<div>เริ่มเกมออนไลน์เรียบร้อย!</div>";
     }
 
@@ -1213,7 +1216,7 @@
     function handleOnlineAction(message) {
       if (!isHost && message.action !== "state_sync") return;
       if (message.action === "roll") {
-        if (!isHost || message.playerId !== lobbyPlayerIds[currentPlayerIndex]) return;
+        if (!isHost || message.playerIndex !== currentPlayerIndex) return;
         const d1 = Math.floor(Math.random() * 6) + 1;
         const d2 = Math.floor(Math.random() * 6) + 1;
         broadcastPeer({ type: "action", action: "roll_result", d1, d2 });
@@ -1221,11 +1224,11 @@
       } else if (message.action === "buy") {
         const player = players[currentPlayerIndex];
         const tile = tilesData[message.tileId];
-        if (message.playerId !== lobbyPlayerIds[currentPlayerIndex] ||
+        if (message.playerIndex !== currentPlayerIndex ||
             !tile || tile.price <= 0 || owners[tile.id] !== undefined || player.money < tile.price) return;
         buyTile(player, tile);
       } else if (message.action === "end") {
-        if (message.playerId !== lobbyPlayerIds[currentPlayerIndex]) return;
+        if (message.playerIndex !== currentPlayerIndex) return;
         endTurn();
       }
     }
