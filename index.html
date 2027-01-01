@@ -1067,6 +1067,7 @@
       const tile = tilesData[message.tileId];
       if (!tile) return;
       const sendDecision = action => {
+        closeModal("event-modal");
         broadcastPeer({ type: "action", action, playerId: onlinePlayerId, playerIndex: onlinePlayerIndex, tileId: tile.id });
       };
 
